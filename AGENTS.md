@@ -62,7 +62,7 @@ end**; clamping as it accumulates would stop it building up at all, and that
 accumulation is the entire mechanism by which a scatter plot becomes a scope.
 
 Picture Assist has no scope buffer. It is the picture with a different fragment
-shader on it, which is why Layout, Size, X, Y and Opacity correctly do nothing
+shader on it, which is why Layout, Size, X, Y and Scope Opacity correctly do nothing
 while it is selected.
 
 ## 3. Building
@@ -118,6 +118,23 @@ crushed blacks the histogram was opened to find.
 The *trace* buffer is RGBA16F and that is fine and deliberate: it is a picture,
 not a tally. Do not "fix" it to 32F, and do not "optimise" the bins to 16F.
 
+### ☠️ The histogram counts across 256 rows, then sums them
+
+Every sample lands on one of 256 pixels, and a GPU blends the fragments that
+land on one pixel strictly one after another. Counted straight into 256 x 1, a
+flat colour queued its whole frame on one pixel: **229 ms** a frame at 1080p
+Full on an M4 Max (57 ms at Good) until v1.0.7. Sample *i* now goes to row
+*i* mod `kHistogramSpreadRows` of a 256 x 256 RGBA32F buffer, and a reduce pass
+adds each column into the 256 x 1 buffer the draw reads: 1.7 ms. Counts are
+whole numbers below 2^24, so the float sum is exact. `sctest --bins` compares
+every bin with a CPU count, and `--bins-negative` sums half the rows and must
+fail. Do not collapse the two passes back into one.
+
+The waveform and vectorscope have the same queuing, unfixed: a flat field at
+Full is the expensive case (34 ms for a 1080p parade of bars). Their target is
+the picture itself, so spreading them means K copies of it; not done.
+`sctest --bench` measures all of it.
+
 ### Scatter passes use `texelFetch`, not `texture`
 
 A scope has to sample NEAREST — a linear tap blends neighbours and drags every
@@ -129,6 +146,12 @@ are the picture whatever padding lies beyond.
 
 The *picture* pass does use `texture()` with filtering, correctly — it is
 showing the picture, and nothing is measured off it.
+
+**`fetchCell` finds the texel in integers**, `((2c + 1) * size) / (2 * grid)`.
+In float, an even stride puts the cell's centre exactly on a texel boundary
+(`(c + 0.5) * 2` is `2c + 1`), and which side it lands on came down to how the
+GPU rounds a division: at 4K Full, 191 bins were a sample off a CPU count.
+`--bins` would catch that coming back.
 
 ### A ranged parameter cannot have a ranged default
 
@@ -205,6 +228,27 @@ at any other scale an output pixel is a blend of two source texels and the probe
 would be comparing the band logic against the resampler. That produced exactly
 one spurious mismatch, at a band boundary, before it was pinned down.
 
+### `--bins` — is every histogram bin the right count?
+
+Reads the 256 x 1 bins back (`HistogramBinsForTest()`) and compares all four
+channels with a CPU count of the same samples, at 896x504 to 4K and Fast to
+Full. R, G and B must match exactly; luma is a sum of three products a GPU may
+fuse, so only samples within 1e-3 of a bin boundary may differ. The negative
+(`--bins-negative`) sums half the spread rows and must fail.
+
+### `--bench` — what a frame costs
+
+Every scope at each Quality, 720p to 4K, bars and a gradient, glFinish to
+glFinish, at the default layout. The numbers are in the README's Performance
+table. Bars are the worst case for the additive scatter; a gradient the best.
+
+### Zebra, in `--verify`
+
+The threshold goes halfway between the white bar and the yellow: white must be
+striped where it can be seen (a third of its pixels well below its level) and
+yellow must not be. Stripes were white until v1.0.7, invisible on the clipped
+white a 95 IRE zebra exists to mark; the check fails on them.
+
 ### `sweep.py` — a dead control is invisible to the compiler
 
 A uniform name that does not match between the C++ and the GLSL is silently
@@ -222,16 +266,23 @@ Two things about the baseline that will fool you:
 - **Unpremultiply is correctly dead against an opaque source**, so it is swept
   against a source the harness premultiplied at 50%.
 
-## 6. What has never been checked
+## 6. What has been checked in Resolume, and what hasn't
 
-- **It has never been loaded into Resolume.** Not once. Parameter groups, the
-  option dropdowns, Arena's real texture sizes and — the important one —
-  **whether the input is actually premultiplied** are all unconfirmed. The
-  harness supplies its own textures, so it cannot answer any of that.
-- **The Windows build compiles and ships** — the v1.0.3 release carries an x64 installer and a zip — **but has never been run.**
-- **No performance figure has been taken.** A parade at Full quality on a 4K
-  source scatters several million points a frame; nobody has measured the cost.
-- Everything here comes from one M4 Max, never from CI — hosted macOS runners
+- **Arena 7.29 on macOS, by REST (v1.0.7).** It loads; the eleven presets are
+  listed and recall exactly (`arena_presets.py check`); a contact sheet of them
+  (`shots`) is how the invisible white zebra was found. **The input is
+  premultiplied**: a white picture at 50% alpha through Scopes' own luma
+  histogram reads 50 IRE with Unpremultiply off and 100 IRE with it on.
+- **Windows:** the shipped DLL in Arena 7.27.1 on win-lab (llvmpipe), through
+  `plugin-bench/arena/gate.sh resolume-scopes` against
+  `expect/resolume-scopes.json`: 9 pass, 0 fail, 1 skip (Unpremultiply, inert on
+  the opaque carrier); 19 controls live, 6 under a precondition (Histogram,
+  Assist, Zoom, Bars and Matrix each with their scope selected, Assist Level on
+  Zebra). `arena_presets.py check --port 18080`: all eleven recall exactly.
+  The gate's first seed is what showed the Opacity collision (see NOTES).
+- **Never:** real footage against a hardware scope; a real Windows GPU; the
+  inspector's parameter groups by eye.
+- The offline numbers come from one M4 Max, never from CI: hosted macOS runners
   have no GPU, so `sctest` cannot run there.
 
 ## 6b. Driving Resolume, when you need to
@@ -248,10 +299,14 @@ are aiming at first. "New Composition!" offers **New / Cancel / Save & New** wit
 **Arena has a REST API on `http://127.0.0.1:8080/api/v1`.** `GET .../effects` is
 the honest answer to "did the plugin register".
 
-**The trap:** `POST .../clips/{n}/open` **returns 200 and ignores the path you
-sent it**, loading an unrelated file instead. Verify what actually loaded by
-reading `fileinfo.path` back. There is **no endpoint for adding an effect** —
-`POST .../effects` is 404 — so applying it is a UI job.
+**Use the fleet's preset kit** (`stoatworks-backend/resolume-presets/
+arena_presets.py`) rather than hand-rolled REST: it knows the traps. An effect
+is added with `POST .../layers/{n}/effects/video/add` and a body of
+`effect:///video/SW%20Scopes`, or `.../SW%20Scopes/<preset>` to add it with a
+preset; unencoded spaces answer 200 and add nothing. A choice is set by
+**name** (`{"value": "Scope Only"}`); `{"index": 0}` answers and does nothing.
+`POST .../clips/{n}/open` has loaded the wrong file before: read
+`fileinfo.path` back.
 
 **Whatever you do, do not film or modify the operator's own composition.**
 

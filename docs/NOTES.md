@@ -7,7 +7,7 @@ person and dated by when each thing was learned — that date is usually the use
 Cross-cutting notes that are not specific to this repo live in
 [fleet-notes](https://github.com/stoatworks-labs/fleet-notes).
 
-*resolume-scopes — waveform/vectorscope/histogram/picture-assist as one FFGL effect; PUBLIC MIT v0.1.0, video and website page live, never loaded into Resolume*
+*resolume-scopes — waveform/vectorscope/histogram/picture-assist as one FFGL effect; PUBLIC MIT, video and website page live; first run in Resolume at v1.0.7 (2026-11-28)*
 
 **resolume-scopes** (created 2026-08-02, `~/Projects/resolume-scopes`, **PUBLIC MIT at
 `stoatworks-labs/resolume-scopes`, released v0.1.0**) — waveform (luma / RGB parade /
@@ -46,9 +46,29 @@ BT.601/709/2020. GLSL false-colour banding matches the C++ on every ramp column 
 matrices × both ranges. All 19 parameters measurably affect output. Bundle is universal +
 exports `plugMain`.
 
-**Not verified**: **never loaded into Resolume** — so whether the input really is
-premultiplied is unconfirmed, and that is the one assumption the offline harness
-structurally cannot test. Windows built and shipped but never run. No performance figure.
+**Not verified** (until 2026-11-28): never loaded into Resolume, so whether the input
+was premultiplied was unconfirmed; Windows never run; no performance figure. All three
+settled at v1.0.7, below.
+
+**2026-11-28 — v1.0.7: presets, the histogram's cost, a zebra you can see.** First run
+in Arena (7.29 macOS, by REST). Eleven presets in Resolume's own menu (one per scope
+and assist mode, keeping matrix/range/unpremultiply/quality/layout); all recall
+exactly. **Arena's effect input is premultiplied**, measured with Scopes itself: 50%
+white reads 50 IRE with Unpremultiply off, 100 with it on. `sctest --bench` gave the
+first performance figures, and the histogram was the outlier: 229 ms a frame at 1080p
+Full on bars (57 ms at Good), every sample queued on one of 256 pixels. Now counted
+across 256 rows and summed: 1.7 ms, every bin exact against a CPU count
+(`--bins`, with a negative). That check also caught `fetchCell` choosing between two
+texels by float rounding at even strides; it is integer now. The contact sheet showed
+the zebra's white stripes vanish on clipped white, the one place a 95 IRE zebra
+matters; they're black now, with a `--verify` check. Waveform and vectorscope at Full
+on a flat field are still expensive (34 ms for a 1080p parade of bars) and left as they
+are. Seeding the win-lab gate showed Arena's **Opacity** and not the plugin's: Arena
+wraps an FFGL effect in a dry/wet pass whose Opacity takes the name in REST, so Layout's
+Opacity couldn't be reached through it, though a value saved in a composition still reached
+the plugin. OSC wasn't tried. Renamed **Scope Opacity**; a composition saved with the old name opens
+at the default. On win-lab (Arena 7.27.1, llvmpipe) the gate passed, 9/0/1, with every
+measurable control live, and the presets recall exactly.
 
 ## Traps worth remembering
 

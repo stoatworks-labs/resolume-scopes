@@ -5,9 +5,12 @@
 > verified numerically by an offline harness that drives the real plugin class in
 > a headless GL context: the trace is checked against 75% and 100% colour bars in
 > all three matrices, and the GLSL is measured against an independent C++
-> implementation (see [Status](#status)). It's **never been loaded into
-> Resolume**; it's only been compiled, rendered and measured offline. Check it in your own
-> rig before you trust it in a show.
+> implementation (see [Status](#status)). v1.0.7 has run in Resolume Arena 7.29
+> on macOS, where its presets were checked and Arena's input was measured to be
+> premultiplied, as the plugin assumes; and its shipped Windows build has run in
+> Arena 7.27.1 on a Windows VM with software rendering, where it passed the
+> plugin-bench gate and its presets recall exactly too. Check it in your own rig
+> before you trust it in a show.
 
 Waveform, vectorscope, histogram and picture assist as a single FFGL effect for
 Resolume Arena and Avenue. Drop it on a layer and it measures whatever's
@@ -65,7 +68,8 @@ to match your source.
 
 The defaults are BT.709, full range, unpremultiply on, which is what a modern
 composition on a modern machine usually is. They're still defaults, though, not
-detection.
+detection. The last one has been measured: Arena 7.29 hands an effect
+premultiplied colour (see [Status](#status)).
 
 ## Try it in your browser
 
@@ -137,9 +141,15 @@ cmake --install build
 vectorscope **Zoom**, and **Quality** (how many source pixels get measured).
 
 **Layout:** *Scope Only* replaces the picture; *Overlay* draws the scope over
-it at a **Size**, **X**, **Y** and **Opacity** you choose. Picture Assist ignores
-all of these: it's the picture with a different shader on it, not a rectangle
-on top of one.
+it at a **Size**, **X**, **Y** and **Scope Opacity** you choose. Picture Assist
+ignores all of these: it's the picture with a different shader on it, not a
+rectangle on top of one.
+
+**Scope Opacity** was called **Opacity** until v1.0.7. Arena puts an
+**Opacity** of its own at the top of every effect, which mixes the effect with
+the picture it was given, and Arena's REST API reaches only that one, so the
+scope's own opacity couldn't be set through it. A composition saved with the old
+name opens with Scope Opacity at its default, 85%.
 
 **Graticule:** brightness, 75%/100% **Bars** targets, and the scope's
 **Background**. At Background 0 the scope has no backdrop and composites over
@@ -148,13 +158,80 @@ whatever is on the layers below.
 **Signal:** Matrix, Range, Unpremultiply. See above.
 
 **Assist:** one **Assist Level** that means the zebra threshold in IRE when
-Zebra is showing and the gradient threshold when Focus Peaking is.
+Zebra is showing and the gradient threshold when Focus Peaking is. Zebra
+stripes are black, so they show on the clipped white they're there to mark.
 
 Intensity is a *density* control, not a brightness. The trace is drawn
 additively, so it says how much one sample contributes, and so how many
 coincident samples it takes to saturate. It's normalised against the sample
 count, so changing Quality changes the resolution of the measurement without
 changing how bright the trace looks.
+
+## Presets
+
+Resolume's own preset menu (the dropdown at the top of the effect's panel) has
+one preset for each thing Scopes shows:
+
+| Preset | What it is |
+|---|---|
+| **Luma Waveform** | The waveform in luma: the defaults, named |
+| **RGB Parade** | The waveform as R, G and B side by side |
+| **Y Cb Cr Parade** | Luma, then the two colour differences centred on chroma zero |
+| **Vectorscope** | 1× zoom |
+| **Vectorscope 2x** | 2× zoom, for low-saturation pictures and skin tones |
+| **RGB Histogram** | R, G and B |
+| **Luma Histogram** | Luma alone |
+| **False Colour** | The exposure scale over the picture |
+| **Zebra 95 IRE** | Stripes on anything at 95 IRE or more: near clipping |
+| **Zebra 70 IRE** | Stripes on anything at 70 IRE or more: the skin-tone check |
+| **Focus Peaking** | Sharp edges outlined |
+
+They change what's measured and leave how it's read alone: none of them
+touches **Matrix**, **Range**, **Unpremultiply**, **Quality**, the layout
+(**Layout**, **Size**, **X**, **Y**, **Scope Opacity**), **Graticule**, **Bars** or
+**Background**. So pick a matrix and a corner once, and the presets switch the
+scope inside it.
+
+There is nothing to install. The first time Arena or Avenue loads the plugin it
+writes them into `Documents/Resolume Arena/Presets/Video Effects/SW Scopes/`,
+before Resolume reads that folder, so they're there on the first launch.
+They're ordinary Resolume presets: the plugin only ever replaces one it wrote
+and you haven't changed, so an edited preset keeps your edit and a deleted one
+stays deleted. Delete the folder to get them back, or set
+`STOATWORKS_ARENA_PRESETS=off` to stop the plugin writing anything.
+
+The preset XML is committed under `presets/arena/` and compiled into the
+plugin. Its source is `presets/arena.json`, built by the fleet's
+`resolume-presets` kit.
+
+## Performance
+
+Milliseconds a frame on one M4 Max, from `sctest --bench`: an effect on a
+composition the size of its source, at the default layout (an overlay at Size
+0.45). Each cell is *bars / gradient*: colour bars are the worst case, where
+every sample of a bar lands on one spot, and a smooth gradient spreads them
+out. Real footage falls between.
+
+| | 1080p Good (default) | 1080p Full | 4K Full |
+|---|---|---|---|
+| Waveform, luma | 1.3 / 0.2 | 7.2 / 1.3 | 3.2 / 0.6 |
+| RGB parade | 6.5 / 2.1 | 34 / 12 | 18 / 8.3 |
+| Vectorscope | 6.9 / 0.6 | 24 / 3.0 | 25 / 2.0 |
+| Histogram, RGB | 0.5 / 0.3 | 1.7 / 1.1 | 1.9 / 1.2 |
+| Picture Assist | 0.01 | 0.01 | 0.03 |
+
+Full quality measures every pixel up to a 1080p's worth, and above that it
+skips evenly, so 4K Full measures as many samples as 1080p Full. A waveform or
+vectorscope is drawn by adding every sample into the picture, and a GPU adds the
+samples that land on one pixel one after another, so a flat field at Full is the
+expensive case: 34 ms for a 1080p parade is two frames at 60 fps. Good, the
+default, measures a quarter of the pixels.
+
+Until v1.0.7 the histogram was the expensive one: every sample landed in one of
+256 bins, so a frame of colour bars took **229 ms** at 1080p Full and 57 ms at
+Good. It now counts across 256 rows and adds them up afterwards (1.7 ms and
+0.5 ms), and `sctest --bins` checks that every bin still holds exactly the
+count a CPU makes of the same samples.
 
 ## Status
 
@@ -170,7 +247,26 @@ changing how bright the trace looks.
 - All 19 parameters measurably affect the output. That's the check that catches a
   uniform name that doesn't match between the C++ and the GLSL, which otherwise
   fails silently.
+- Every histogram bin, in all four channels, holds exactly the count a CPU makes
+  of the same samples, at 896×504 to 4K and Fast to Full (`sctest --bins`). Its
+  negative, a build that sums half the rows, fails.
+- A zebra set halfway between the white bar and the yellow stripes the white
+  bar where it can be seen, and leaves the yellow alone. White stripes, as
+  v1.0.6 drew them, fail it.
 - The macOS bundle is universal (arm64 + x86_64) and exports `plugMain`.
+
+**In Resolume Arena 7.29 on macOS** (an M4 Max, driven by its REST API), v1.0.7
+loads, all eleven presets are listed in Resolume's own menu and recall exactly,
+and the input was measured: a white picture at 50% alpha, through Scopes'
+histogram, reads 50 IRE with Unpremultiply off and 100 IRE with it on. So Arena
+hands an effect premultiplied colour, and Unpremultiply's default (on) is right.
+
+Separately, the shipped Windows build is loaded into Resolume Arena 7.27.1 at
+every release: at v1.0.7, on a Windows VM with software rendering, 9 checks
+passed, none failed, and 1 was skipped (Unpremultiply, which can't change a pixel of
+the gate's opaque test picture). All 19 controls it could measure moved the picture,
+six of them with the scope they belong to selected first. The eleven presets recall
+exactly there too.
 
 The expected readings are derived from `source/Colorimetry.cpp`, which is also
 where the shaders' uniforms and the graticule come from, so the trace has to
@@ -179,14 +275,14 @@ pixel is wrong.
 
 **Not verified:**
 
-- **It's never been loaded into Resolume.** Not once. Parameter groups, the
-  option dropdowns, Arena's real texture sizes and, most importantly, whether
-  the input really is premultiplied are all unconfirmed. Those are just what
-  an offline harness can't tell you, because it supplies its own textures.
-- **The Windows build compiles and ships** (every release since v0.1.0 carries an x64 installer and a zip) **but has never been run.**
-- **No performance figure has been taken.** A parade at Full quality on a 4K
-  source scatters several million points a frame and nobody's measured what
-  that costs.
+- **Real footage in Resolume.** The Arena checks used a still test picture.
+  Whether a reading off a real clip matches a hardware scope fed the same clip
+  hasn't been tried.
+- **A real Windows graphics driver.** The Windows check runs on software
+  rendering, so it says nothing about an NVIDIA or AMD card, and the
+  performance figures above are from one Mac.
+- **How the parameter groups land in Resolume's inspector** hasn't been looked
+  at by eye.
 
 ## Diagnostics
 

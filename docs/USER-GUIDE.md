@@ -19,11 +19,12 @@ in the chain, either replacing the picture or sitting over it.
 > trace lands within **1.2 px** of each derived target box, and the histogram spikes in the right
 > bin for all seven bars and nowhere else. All 19 parameters measurably affect the output.
 >
-> **It's never been loaded into Resolume.** Parameter groups, the option dropdowns, Arena's real
-> texture sizes and, most importantly, **whether the input really is premultiplied** are all
-> unconfirmed, and those are just what an offline harness can't tell you, because it supplies
-> its own textures. The Windows build compiles and ships but has never been run, and no
-> performance figure has been taken.
+> **It runs in Resolume Arena.** On macOS, v1.0.7 has run in Arena 7.29: its presets were checked
+> there, and Arena's input was measured to be **premultiplied**, as the plugin assumes. The
+> shipped Windows build is checked in a real Arena 7.27.1 at every release, and v1.0.7 passed it:
+> every control it could measure moved the picture, and the presets recall exactly. That check runs
+> on software rendering, so it says nothing about an NVIDIA or AMD driver. A reading off real
+> footage hasn't been compared with a hardware scope.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
 
@@ -55,7 +56,9 @@ of them. A scope that picks an interpretation without telling you will be confid
 half the time, and I'd rather it asked. **Set them to match your source.**
 
 The defaults are BT.709, full range, unpremultiply on, which is what a modern composition on a
-modern machine usually is. They're still defaults, though, not detection.
+modern machine usually is. They're still defaults, though, not detection. The last one has been
+measured: Arena 7.29 hands an effect premultiplied colour, so leave **Unpremultiply** on unless
+something upstream has already divided it out.
 
 ---
 
@@ -98,8 +101,13 @@ normalised against the sample count, so **changing Quality changes the resolutio
 measurement without changing how bright the trace looks**.
 
 **Layout:** *Scope Only* replaces the picture; *Overlay* draws the scope over it at a **Size**,
-**X**, **Y** and **Opacity** you choose. **Picture Assist ignores all of these**: it's the picture
-with a different shader on it, not a rectangle on top of one.
+**X**, **Y** and **Scope Opacity** you choose. **Picture Assist ignores all of these**: it's the
+picture with a different shader on it, not a rectangle on top of one.
+
+**Scope Opacity** was called **Opacity** until v1.0.7. Arena puts an **Opacity** of its own at the
+top of every effect, which mixes the effect with the picture it was given, and Arena's REST API only
+reaches that one, so the scope's own couldn't be set through it. A
+composition saved with the old name opens with Scope Opacity at its default, 85%.
 
 **Graticule:** brightness, 75%/100% **Bars** targets, and the scope's **Background**. At
 Background 0 the scope has no backdrop and composites over whatever is on the layers below.
@@ -107,7 +115,45 @@ Background 0 the scope has no backdrop and composites over whatever is on the la
 **Signal:** Matrix, Range, Unpremultiply. See above.
 
 **Assist:** one **Assist Level**, which means the zebra threshold in IRE when Zebra is showing and
-the gradient threshold when Focus Peaking is.
+the gradient threshold when Focus Peaking is. Zebra stripes are black, so they show on the clipped
+white they're there to mark.
+
+**Quality** sets how many pixels are measured: *Fast* one in 16, *Good* one in 4 (the default),
+*Full* every one, up to a 1080p's worth. At Full, a waveform or vectorscope of a flat
+picture is expensive, because every sample lands on the same few pixels: on an M4 Max a 1080p RGB
+parade of colour bars costs 34 ms a frame at Full and 6.5 ms at Good. A real picture costs less.
+
+---
+
+## Presets
+
+Resolume's own preset menu, the dropdown at the top of the effect's panel, has one preset for
+each thing Scopes shows:
+
+| Preset | What it is |
+|---|---|
+| **Luma Waveform** | The waveform in luma: the defaults, named |
+| **RGB Parade** | The waveform as R, G and B side by side |
+| **Y Cb Cr Parade** | Luma, then the two colour differences centred on chroma zero |
+| **Vectorscope** | 1× zoom |
+| **Vectorscope 2x** | 2× zoom, for low-saturation pictures and skin tones |
+| **RGB Histogram** | R, G and B |
+| **Luma Histogram** | Luma alone |
+| **False Colour** | The exposure scale over the picture |
+| **Zebra 95 IRE** | Stripes on anything at 95 IRE or more: near clipping |
+| **Zebra 70 IRE** | Stripes on anything at 70 IRE or more: the skin-tone check |
+| **Focus Peaking** | Sharp edges outlined |
+
+They change what's measured and leave how it's read alone. None of them touches **Matrix**,
+**Range**, **Unpremultiply**, **Quality**, the layout (**Layout**, **Size**, **X**, **Y**,
+**Scope Opacity**), **Graticule**, **Bars** or **Background**, so set your matrix and your corner once
+and the presets switch the scope inside it.
+
+There's nothing to install. The first time Arena or Avenue loads the plugin, it writes them into
+`Documents/Resolume Arena/Presets/Video Effects/SW Scopes/` before Resolume reads that folder, so
+they're there on the first launch. The plugin only replaces a preset it wrote and you haven't
+changed: edit one and yours stays, delete one and it stays gone. Delete the whole folder to get
+them all back. Set `STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
 
 ---
 
@@ -123,6 +169,13 @@ this source.
 
 **The trace is a solid block.** Intensity is high for the number of coincident samples. Wind it
 down; it's a density.
+
+**The frame rate drops with a waveform or vectorscope up.** Quality is on Full over a flat
+picture. Go back to Good.
+
+**No presets in Resolume's menu.** The plugin writes them the first time Resolume loads it, so
+restart Resolume once after installing. If they're still missing, check that
+`STOATWORKS_ARENA_PRESETS` isn't set to `off`.
 
 **The effect does nothing at all.** That's what a shader that wouldn't compile looks like from
 the operator's side, with no message anywhere. The log names the stage, and records the GL vendor,
