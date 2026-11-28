@@ -59,22 +59,22 @@ echo "rendering screenshots through the real plugin..."
 # with a parade in the corner.
 shot hero "IntoTheGlow_21.mov" 3 \
 	"Scope=0" "Waveform=1" "Layout=1" "Size=0.42" "X=0.98" "Y=0.03" \
-	"Opacity=0.9" "Background=0.75" "Graticule=0.45" "Quality=2"
+	"Scope Opacity=0.9" "Background=0.75" "Graticule=0.45" "Quality=2"
 
 # Waveform, full frame. Enter5 is high-contrast ruled geometry, so the trace has
 # real structure rather than a single blob.
 shot waveform "Enter5_12.mov" 4 \
-	"Scope=0" "Waveform=2" "Layout=0" "Opacity=1" "Graticule=0.5" \
+	"Scope=0" "Waveform=2" "Layout=0" "Scope Opacity=1" "Graticule=0.5" \
 	"Background=1" "Intensity=0.62" "Quality=2"
 
 # Vectorscope. Trinity is the most saturated thing in the folder, which is what
 # puts a trace out near the target boxes instead of hugging the centre.
 shot vectorscope "Trinity_09.mov" 5 \
-	"Scope=1" "Layout=0" "Opacity=1" "Graticule=0.6" "Background=1" \
+	"Scope=1" "Layout=0" "Scope Opacity=1" "Graticule=0.6" "Background=1" \
 	"Intensity=0.55" "Quality=2"
 
 shot histogram "IntoTheGlow_21.mov" 3 \
-	"Scope=2" "Histogram=2" "Layout=0" "Opacity=1" "Graticule=0.4" \
+	"Scope=2" "Histogram=2" "Layout=0" "Scope Opacity=1" "Graticule=0.4" \
 	"Background=1" "Intensity=0.5" "Quality=2"
 
 # False colour, which is the assist mode that reads at a glance in a still. The

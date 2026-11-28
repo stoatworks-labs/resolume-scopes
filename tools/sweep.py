@@ -48,7 +48,7 @@ BASE = {
     "Size": 0.45,
     "X": 0.02,
     "Y": 0.02,
-    "Opacity": 0.85,
+    "Scope Opacity": 0.85,
     "Graticule": 0.5,
     "Bars": 0,
     "Background": 0.8,

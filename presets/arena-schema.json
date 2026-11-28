@@ -109,6 +109,10 @@
         "type": "kept"
       },
       {
+        "name": "Scope Opacity",
+        "type": "kept"
+      },
+      {
         "name": "Graticule",
         "type": "kept"
       },

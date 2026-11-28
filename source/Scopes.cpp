@@ -183,7 +183,7 @@ Scopes::Scopes()
 	SetParamInfof( SC_SIZE, "Size", FF_TYPE_STANDARD );
 	SetParamInfof( SC_X, "X", FF_TYPE_STANDARD );
 	SetParamInfof( SC_Y, "Y", FF_TYPE_STANDARD );
-	SetParamInfof( SC_OPACITY, "Opacity", FF_TYPE_STANDARD );
+	SetParamInfof( SC_OPACITY, "Scope Opacity", FF_TYPE_STANDARD );
 
 	SetParamInfof( SC_GRATICULE, "Graticule", FF_TYPE_STANDARD );
 

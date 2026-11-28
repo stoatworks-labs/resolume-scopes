@@ -1193,7 +1193,7 @@ mountDemo({
     { id: 'size', name: 'Size', type: 'standard', default: 0.45, group: 'Layout', display: (v) => pct(0.15 + 0.7 * v) },
     { id: 'x', name: 'X', type: 'standard', default: 0.02, group: 'Layout', display: pct },
     { id: 'y', name: 'Y', type: 'standard', default: 0.02, group: 'Layout', display: pct },
-    { id: 'opacity', name: 'Opacity', type: 'standard', default: 0.85, group: 'Layout', display: pct },
+    { id: 'opacity', name: 'Scope Opacity', type: 'standard', default: 0.85, group: 'Layout', display: pct },
 
     { id: 'graticule', name: 'Graticule', type: 'standard', default: 0.5, group: 'Graticule', display: pct },
     {

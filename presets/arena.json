@@ -2,7 +2,7 @@
   "SW Scopes": {
     "kind": "effect",
     "uid": "SC01",
-    "keep": ["Quality", "Layout", "Size", "X", "Y", "Opacity", "Graticule", "Bars", "Background",
+    "keep": ["Quality", "Layout", "Size", "X", "Y", "Scope Opacity", "Opacity", "Graticule", "Bars", "Background",
              "Matrix", "Range", "Unpremultiply"],
     "presets": [
       { "name": "Luma Waveform",
