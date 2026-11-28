@@ -67,12 +67,20 @@ add_library(scopes_core OBJECT
     source/ScopeBuffer.cpp
     source/Scopes.h
     source/Scopes.cpp
+    source/ArenaPresets.h
+    source/ArenaPresets.cpp
 )
 
 target_include_directories(scopes_core PUBLIC source)
 target_link_libraries(scopes_core PUBLIC ffgl::sdk)
 target_compile_definitions(scopes_core PUBLIC SCOPES_VERSION="${PROJECT_VERSION}")
 set_target_properties(scopes_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Arena-native presets: presets/arena/**.xml, written by the fleet's
+# resolume-presets kit from presets/arena.json, compiled in here and written
+# into Arena's presets folder the first time Arena loads the plugin.
+include(cmake/ArenaPresets.cmake)
+arena_presets_embed(scopes_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" SC01)
 
 # On Windows/Linux the SDK headers we include pull in <GL/glew.h>. The SDK links
 # GLEW privately, so consumers need it too for the include path (and for the

@@ -1,0 +1,144 @@
+{
+  "SW Scopes": {
+    "uid": "SC01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "kept"
+      },
+      {
+        "name": "Scope",
+        "type": "choice",
+        "options": [
+          "Waveform",
+          "Vectorscope",
+          "Histogram",
+          "Picture Assist"
+        ],
+        "default": "Waveform",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Waveform",
+        "type": "choice",
+        "options": [
+          "Luma",
+          "RGB Parade",
+          "Y Cb Cr Parade"
+        ],
+        "default": "Luma",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Histogram",
+        "type": "choice",
+        "options": [
+          "RGB",
+          "Luma",
+          "RGB + Luma"
+        ],
+        "default": "RGB",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Assist",
+        "type": "choice",
+        "options": [
+          "False Colour",
+          "Zebra",
+          "Focus Peaking"
+        ],
+        "default": "False Colour",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Intensity",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Zoom",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Quality",
+        "type": "kept"
+      },
+      {
+        "name": "Layout",
+        "type": "kept"
+      },
+      {
+        "name": "Size",
+        "type": "kept"
+      },
+      {
+        "name": "X",
+        "type": "kept"
+      },
+      {
+        "name": "Y",
+        "type": "kept"
+      },
+      {
+        "name": "Graticule",
+        "type": "kept"
+      },
+      {
+        "name": "Bars",
+        "type": "kept"
+      },
+      {
+        "name": "Background",
+        "type": "kept"
+      },
+      {
+        "name": "Matrix",
+        "type": "kept"
+      },
+      {
+        "name": "Range",
+        "type": "kept"
+      },
+      {
+        "name": "Unpremultiply",
+        "type": "kept"
+      },
+      {
+        "name": "Assist Level",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      }
+    ]
+  }
+}

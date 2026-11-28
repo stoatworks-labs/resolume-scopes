@@ -38,6 +38,10 @@ const WAVEFORM_IRE_MIN = -10;
 const WAVEFORM_IRE_MAX = 110;
 const VECTOR_FULL_SCALE = 0.5;
 const HISTOGRAM_BINS = 256;
+// Rows the histogram is counted across before they are summed: a flat colour
+// otherwise queues its whole frame on one pixel. See kHistogramSpreadRows in
+// source/Layout.h for what that cost the plugin.
+const HISTOGRAM_SPREAD_ROWS = 256;
 const MAX_SAMPLES = 1920 * 1080;
 const MAX_FALSE_COLOUR_BANDS = 16;
 
@@ -399,10 +403,19 @@ uniform vec2 SampleGrid;    //columns, rows
 uniform float PointSize;
 
 //texelFetch and not texture, deliberately -- see Shaders.h.
+//
+//The texel under the cell's centre, floor( ( cell + 0.5 ) * size / grid ), in
+//integers. In float, an even stride puts that centre exactly on the boundary
+//between two texels -- (c + 0.5) * 2 is 2c + 1 -- and which side it lands on
+//came down to how this GPU rounds a division. At 4K, Full, 191 of the bins
+//were off by a sample from a count made on the CPU. In integers there is no
+//rounding to differ: the largest product is under 2^25.
 vec3 fetchCell( vec2 cell )
 {
-	vec2 f      = ( cell + 0.5 ) / SampleGrid;
-	ivec2 texel = ivec2( f * PictureSize );
+	ivec2 c     = ivec2( cell );
+	ivec2 grid  = ivec2( SampleGrid );
+	ivec2 size  = ivec2( PictureSize );
+	ivec2 texel = ( ( 2 * c + 1 ) * size ) / ( 2 * grid );
 	return toSignal( straighten( texelFetch( InputTexture, texel, 0 ) ).rgb );
 }
 `;
@@ -523,6 +536,8 @@ uniform float Bins;
 //accumulated, so luma-only costs a quarter of what all four would -- hence a
 //base rather than a straight division.
 uniform float ChannelBase;
+//Rows the counts are spread over; see kHistogramSpreadRows in Layout.h.
+uniform float SpreadRows;
 
 flat out int binChannel;
 
@@ -545,9 +560,13 @@ void main()
 	//histogram that hides clipping is worse than no histogram at all.
 	float bin = clamp( value, 0.0, 1.0 ) * ( Bins - 1.0 );
 	float x   = ( bin + 0.5 ) / Bins;
+	//Neighbouring samples go to different rows, so they are not queued on one
+	//pixel; the reduce pass adds the rows back together.
+	float row = float( index % int( SpreadRows ) );
+	float y   = ( row + 0.5 ) / SpreadRows;
 
-	gl_Position = vec4( x * 2.0 - 1.0, 0.0, 0.0, 1.0 );
-	//Deliberately 1.0 and not PointSize: this pass writes into a Bins x 1
+	gl_Position = vec4( x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0 );
+	//Deliberately 1.0 and not PointSize: this pass writes into a Bins-wide
 	//target, where a fatter point would smear one sample across its neighbours.
 	gl_PointSize = 1.0;
 	binChannel   = channel;
@@ -569,6 +588,25 @@ void main()
 		binChannel == 2 ? 1.0 : 0.0,
 		binChannel == 3 ? 1.0 : 0.0
 	);
+}
+`;
+
+const HISTOGRAM_REDUCE_FRAGMENT = `#version 410 core
+
+uniform sampler2D SpreadTexture;
+uniform int SpreadRows;
+
+out vec4 fragColour;
+
+void main()
+{
+	//One fragment per bin: add up the bin's column of the spread buffer.
+	//Whole-number counts below 2^24, so the float sum is exact.
+	int bin    = int( gl_FragCoord.x );
+	vec4 total = vec4( 0.0 );
+	for( int row = 0; row < SpreadRows; ++row )
+		total += texelFetch( SpreadTexture, ivec2( bin, row ), 0 );
+	fragColour = total;
 }
 `;
 
@@ -696,9 +734,12 @@ void main()
 		//45-degree stripes in output pixels, so they keep their width however
 		//the composition is scaled and never alias into a flat wash.
 		float stripe = step( 0.5, fract( ( gl_FragCoord.x + gl_FragCoord.y ) / 12.0 ) );
+		//Black. They were white, and white stripes on a clipped white are
+		//invisible, which is the one place a 95 or 100 IRE zebra is there to
+		//mark. Everything striped is at 50 IRE or more, so black always shows.
 		if( ire >= ZebraLevel && stripe > 0.5 )
 		{
-			fragColour = vec4( vec3( 1.0 ) * texel.a, texel.a );
+			fragColour = vec4( vec3( 0.0 ), texel.a );
 			return;
 		}
 		fragColour = vec4( rgb * texel.a, texel.a );
@@ -814,6 +855,7 @@ function createRenderer(gl, quad) {
   const waveformShader = new Program(gl, assemble(SAMPLING, WAVEFORM_VERTEX_BODY), assemble(null, TRACE_FRAGMENT_BODY), 'waveform');
   const vectorscopeShader = new Program(gl, assemble(SAMPLING, VECTORSCOPE_VERTEX_BODY), assemble(null, TRACE_FRAGMENT_BODY), 'vectorscope');
   const histogramAccumShader = new Program(gl, assemble(SAMPLING, HISTOGRAM_ACCUM_VERTEX_BODY), HISTOGRAM_ACCUM_FRAGMENT, 'histogram accumulate');
+  const histogramReduceShader = new Program(gl, HISTOGRAM_DRAW_VERTEX, HISTOGRAM_REDUCE_FRAGMENT, 'histogram reduce');
   const histogramDrawShader = new Program(gl, HISTOGRAM_DRAW_VERTEX, HISTOGRAM_DRAW_FRAGMENT, 'histogram draw');
   const pictureShader = new Program(gl, PICTURE_VERTEX, assemble(null, PICTURE_FRAGMENT_BODY), 'picture');
   const lineShader = new Program(gl, LINE_VERTEX, LINE_FRAGMENT, 'graticule', {
@@ -822,6 +864,7 @@ function createRenderer(gl, quad) {
   const compositeShader = new Program(gl, COMPOSITE_VERTEX, COMPOSITE_FRAGMENT, 'composite');
 
   const scopeBuffer = new PassBuffer(gl, { filter: 'linear' });
+  const binSpreadBuffer = new PassBuffer(gl, { filter: 'nearest' });
   const binBuffer = new PassBuffer(gl, { filter: 'nearest' });
 
   // The scatter passes read everything from gl_VertexID and source no
@@ -1012,8 +1055,10 @@ function createRenderer(gl, quad) {
         // the histogram was opened to find. Exact filtering too: a linear tap
         // across the bin texture averages neighbouring bins and reports counts
         // that were never measured.
+        // Counted across HISTOGRAM_SPREAD_ROWS rows and then summed.
+        binSpreadBuffer.ensure(HISTOGRAM_BINS, HISTOGRAM_SPREAD_ROWS, gl.RGBA32F);
         binBuffer.ensure(HISTOGRAM_BINS, 1, gl.RGBA32F);
-        binBuffer.clearTo(0, 0, 0, 0);
+        binSpreadBuffer.clearTo(0, 0, 0, 0);
 
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
@@ -1023,10 +1068,20 @@ function createRenderer(gl, quad) {
         setSamplingUniforms(histogramAccumShader, input, grid, 1);
         histogramAccumShader.set('Bins', HISTOGRAM_BINS);
         histogramAccumShader.set('ChannelBase', channels.base);
+        histogramAccumShader.set('SpreadRows', HISTOGRAM_SPREAD_ROWS);
 
         gl.bindVertexArray(scatterVAO);
         gl.drawArrays(gl.POINTS, 0, sampleCount * channels.count);
         gl.bindVertexArray(null);
+
+        binBuffer.bind();
+        gl.disable(gl.BLEND);
+        histogramReduceShader.use();
+        bindTexture(gl, 1, binSpreadBuffer.texture);
+        histogramReduceShader.setSampler('SpreadTexture', 1);
+        histogramReduceShader.setInt('SpreadRows', HISTOGRAM_SPREAD_ROWS);
+        quad.draw();
+        bindTexture(gl, 1, null);
 
         scopeBuffer.bind();
         gl.enable(gl.BLEND);
@@ -1193,7 +1248,8 @@ mountDemo({
     'Desktop GL ignores gl_PointSize in a core profile unless GL_PROGRAM_POINT_SIZE is enabled, and the plugin has to enable it — a vectorscope whose points are one pixel renders an entire flat colour as a single dot and reads as no trace at all. WebGL2 has no such switch and honours gl_PointSize always, so that whole class of failure is absent here rather than handled.',
     'The histogram accumulates into a 32-bit float target by additive blending, which needs EXT_float_blend in a browser and is core on the desktop. If your browser lacks it the page says so rather than dropping to 16-bit and letting the tallest bins silently stop counting.',
     'The plugin’s numbers come from tools/verify.sh on one M4 Max: waveform within 0.08 IRE of each bar’s luma, vectorscope within 1.2 px of each derived target, histogram in the right bin and no other, across 75% and 100% bars in all three matrices. That harness is in the repository. This page measures nothing — it draws the same trace, but a reading here is not evidence about a reading there.',
-    'What the plugin itself has never confirmed, and this page cannot either: whether Resolume’s input really is premultiplied. That is the one assumption its offline harness structurally cannot test, and the reason Unpremultiply is a parameter.',
+    'The one assumption the plugin’s offline harness structurally cannot test, and this page cannot either, has now been measured in Resolume itself: Arena 7.29 hands an effect premultiplied colour (a white picture at 50% alpha reads 50 IRE with Unpremultiply off and 100 IRE with it on), so Unpremultiply’s default is right there. It stays a parameter, because something upstream may already have divided it out.',
+    'The histogram counts its samples across 256 rows and adds them up afterwards, as the plugin does since v1.0.7. Counted straight into 256 bins, a flat colour queued its whole frame on one pixel, and the plugin took 229 ms a frame at 1080p Full on colour bars.',
   ],
 
   createRenderer,

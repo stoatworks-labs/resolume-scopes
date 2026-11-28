@@ -54,9 +54,12 @@ const std::string& waveformVertex();
 const std::string& vectorscopeVertex();
 const std::string& traceFragment();
 
-//Histogram: accumulate into a bins x 1 float target, then draw the bins.
+//Histogram: accumulate into a bins x kHistogramSpreadRows float target, add
+//each column into a bins x 1 target, then draw the bins. The reduce pass uses
+//the draw pass's vertex stage, a screen quad.
 const std::string& histogramAccumVertex();
 const std::string& histogramAccumFragment();
+const std::string& histogramReduceFragment();
 const std::string& histogramDrawVertex();
 const std::string& histogramDrawFragment();
 

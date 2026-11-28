@@ -152,6 +152,24 @@ double peakThreshold( float param );
 constexpr int kHistogramBins = 256;
 
 /**
+    Rows the histogram is counted across before they are summed into one.
+
+    Every sample of a frame lands on one of 256 pixels, and a GPU blends the
+    fragments that land on one pixel one after another, in order. Counted
+    straight into a 256 x 1 buffer, a flat colour put its whole frame on one
+    pixel: 229 ms a frame at 1080p Full on an M4 Max, 57 ms at Good, against
+    the 16.7 ms a 60 fps frame has. Sample i is counted in row i mod this
+    instead, so neighbouring samples, which tend to share a bin, land on
+    different pixels; a second pass adds each bin's column. The counts are
+    whole numbers below 2^24, so the sum in float is exact, and the bins are
+    the same numbers they were.
+
+    256 measured best: 128 was within a few percent, and the summing pass
+    costs 256 fetches for each of 256 bins, which is nothing.
+*/
+constexpr int kHistogramSpreadRows = 256;
+
+/**
     Scales raw bin counts to 0..1 of the tile height.
 
     Expressed so that a perfectly flat histogram reaches `gain` -- gain of 1

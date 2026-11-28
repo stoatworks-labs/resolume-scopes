@@ -35,6 +35,7 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -644,6 +645,53 @@ bool verifyHistogram( Report& report, Scopes& plugin, GLuint source, int sourceW
 	return true;
 }
 
+bool verifyZebra( Report& report, Scopes& plugin, GLuint source, int sourceWidth, int sourceHeight,
+                  GLuint fbo, int width, int height, Matrix matrix, double amplitude )
+{
+	// The threshold halfway between the white bar and the yellow, the two
+	// brightest: white must be striped, yellow must not.
+	const std::vector< Bar > pattern = bars( amplitude );
+	const Bar white                  = quantised( pattern[ 0 ] );
+	const Bar yellow                 = quantised( pattern[ 1 ] );
+	const double whiteIre            = luma( white.r, white.g, white.b, matrix ) * 100.0;
+	const double yellowIre           = luma( yellow.r, yellow.g, yellow.b, matrix ) * 100.0;
+	const double level               = 0.5 * ( whiteIre + yellowIre );
+
+	plugin.SetFloatParameter( Scopes::SC_SCOPE, 3.0f );  //picture assist
+	plugin.SetFloatParameter( Scopes::SC_ASSIST, 1.0f ); //zebra
+	plugin.SetFloatParameter( Scopes::SC_ASSIST_LEVEL, static_cast< float >( ( level - 50.0 ) / 60.0 ) );
+
+	if( !runPass( plugin, source, sourceWidth, sourceHeight, fbo, width, height ) )
+	{
+		std::printf( "  FAIL  zebra render\n" );
+		++report.checks;
+		++report.failures;
+		return false;
+	}
+	const std::vector< unsigned char > image = readBack( fbo, width, height );
+
+	// The share of a bar's middle half that is clearly darker than the bar:
+	// a stripe there is one that can be seen.
+	auto darkShare = [ & ]( int barIndex, double barBrightness ) {
+		const int x0 = static_cast< int >( ( barIndex + 0.25 ) / 7.0 * width );
+		const int x1 = static_cast< int >( ( barIndex + 0.75 ) / 7.0 * width );
+		int dark = 0, all = 0;
+		for( int y = height / 4; y < 3 * height / 4; ++y )
+			for( int x = x0; x < x1; ++x, ++all )
+				if( brightnessAt( image, width, x, y ) < 0.5 * barBrightness )
+					++dark;
+		return static_cast< double >( dark ) / std::max( 1, all );
+	};
+
+	const double onWhite  = darkShare( 0, ( white.r + white.g + white.b ) / 3.0 );
+	const double onYellow = darkShare( 1, ( yellow.r + yellow.g + yellow.b ) / 3.0 );
+	report.check( onWhite > 0.3, "white striped, and it shows",
+	              formatted( "%3.0f%% of the bar is stripe, at %.1f IRE", onWhite * 100.0, level ) );
+	report.check( onYellow < 0.01, "yellow below it, unstriped",
+	              formatted( "%3.0f%% of the bar is stripe", onYellow * 100.0 ) );
+	return true;
+}
+
 //---------------------------------------------------------------------------
 // --probe: the GPU's false-colour banding against the C++
 //---------------------------------------------------------------------------
@@ -839,6 +887,235 @@ bool readExactly( void* into, size_t bytes )
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// --bench: what a frame costs
+//
+// Each scope at each Quality, on a source and output the same size, as an
+// effect on a composition of that size is drawn, at the default layout: an
+// overlay at Size 0.45, whose smaller tile puts more samples on each pixel
+// than Scope Only does. The clock runs from a
+// glFinish() to a glFinish() around a batch of frames, so it is the GPU's
+// time and the driver's, not just the time to queue the calls. Two pictures,
+// because the cost of an additive scatter depends on where the points land:
+// bars put every sample of a bar on one spot, the worst case for the blender;
+// a gradient spreads them out.
+// ---------------------------------------------------------------------------
+
+struct BenchCase
+{
+	const char* name;
+	int scope;
+	int waveform;
+	int histogram;
+	int assist;
+};
+
+/// Negative if the plugin refused a frame: a pass that fails at once is cheap,
+/// and a table of fast failures reads as a fast plugin.
+double timeFrames( Scopes& plugin, GLuint source, int width, int height, GLuint fbo, int frames )
+{
+	for( int i = 0; i < 3; ++i )
+		if( !runPass( plugin, source, width, height, fbo, width, height ) )
+			return -1.0;
+	glFinish();
+	const auto start = std::chrono::steady_clock::now();
+	for( int i = 0; i < frames; ++i )
+		runPass( plugin, source, width, height, fbo, width, height );
+	glFinish();
+	const auto stop = std::chrono::steady_clock::now();
+	return std::chrono::duration< double, std::milli >( stop - start ).count() / frames;
+}
+
+int bench( Scopes& plugin, double amplitude )
+{
+	const BenchCase cases[] = {
+		{ "Waveform luma", 0, 0, 0, 0 },
+		{ "RGB parade", 0, 1, 0, 0 },
+		{ "YCbCr parade", 0, 2, 0, 0 },
+		{ "Vectorscope", 1, 0, 0, 0 },
+		{ "Histogram RGB", 2, 0, 0, 0 },
+		{ "Histogram RGB+Y", 2, 0, 2, 0 },
+		{ "False colour", 3, 0, 0, 0 },
+		{ "Focus peaking", 3, 0, 0, 2 },
+	};
+	const int sizes[][ 2 ] = { { 1280, 720 }, { 1920, 1080 }, { 3840, 2160 } };
+
+	std::printf( "bench: ms per frame, source and output the same size, glFinish to glFinish,\n"
+	             "       at the default layout (Overlay, Size 0.45) and Intensity\n\n" );
+	for( const auto& size : sizes )
+	{
+		const int w = size[ 0 ];
+		const int h = size[ 1 ];
+		const std::vector< unsigned char > bars     = barsPicture( w, h, amplitude );
+		const std::vector< unsigned char > gradient = gradientPicture( w, h );
+		const GLuint barsTexture     = makeTexture( w, h, bars.data() );
+		const GLuint gradientTexture = makeTexture( w, h, gradient.data() );
+		const GLuint target          = makeTexture( w, h, nullptr );
+		const GLuint fbo             = makeFramebuffer( target );
+		const int frames             = w >= 3840 ? 30 : 60;
+
+		std::printf( "%dx%d            %-17s %-17s %-17s\n", w, h, "Fast", "Good", "Full" );
+		std::printf( "                     bars  gradient  bars  gradient  bars  gradient\n" );
+		for( const BenchCase& c : cases )
+		{
+			plugin.SetFloatParameter( Scopes::SC_SCOPE, static_cast< float >( c.scope ) );
+			plugin.SetFloatParameter( Scopes::SC_WAVEFORM, static_cast< float >( c.waveform ) );
+			plugin.SetFloatParameter( Scopes::SC_HISTOGRAM, static_cast< float >( c.histogram ) );
+			plugin.SetFloatParameter( Scopes::SC_ASSIST, static_cast< float >( c.assist ) );
+			std::printf( "  %-17s", c.name );
+			for( int q = 0; q < 3; ++q )
+			{
+				plugin.SetFloatParameter( Scopes::SC_QUALITY, static_cast< float >( q ) );
+				const double onBars     = timeFrames( plugin, barsTexture, w, h, fbo, frames );
+				const double onGradient = timeFrames( plugin, gradientTexture, w, h, fbo, frames );
+				if( onBars < 0.0 || onGradient < 0.0 )
+				{
+					std::printf( "\nbench: the plugin refused a frame of %s\n", c.name );
+					return 1;
+				}
+				std::printf( " %6.2f %7.2f ", onBars, onGradient );
+			}
+			std::printf( "\n" );
+			std::fflush( stdout );
+		}
+		std::printf( "\n" );
+
+		glDeleteFramebuffers( 1, &fbo );
+		GLuint textures[] = { barsTexture, gradientTexture, target };
+		glDeleteTextures( 3, textures );
+	}
+	return 0;
+}
+
+// ---------------------------------------------------------------------------
+// --bins: is every histogram bin the count it should be?
+//
+// --verify only asks where the histogram's spikes are drawn. This reads the
+// bins back and compares every one, in all four channels, with a count made on
+// the CPU from the same picture and the same sample grid. R, G and B must
+// match exactly. Luma is a sum of three products, which a GPU may fuse and
+// round differently, so a luma sample that lands within 1e-3 of a bin boundary
+// may go either way, and only those are allowed to differ.
+// ---------------------------------------------------------------------------
+
+int checkBins( Scopes& plugin, bool negative )
+{
+	if( negative )
+		plugin.SetHistogramReduceRowsForTest( kHistogramSpreadRows / 2 );
+
+	struct Case
+	{
+		const char* name;
+		int width;
+		int height;
+		int quality;
+		bool bars;
+	};
+	const Case cases[] = {
+		{ "gradient 896x504 Full", 896, 504, 2, false },
+		{ "bars 1920x1080 Full", 1920, 1080, 2, true },
+		{ "bars 1920x1080 Fast", 1920, 1080, 0, true },
+		{ "gradient 3840x2160 Full", 3840, 2160, 2, false },
+		{ "gradient 1283x721 Good", 1283, 721, 1, false },
+	};
+
+	plugin.SetFloatParameter( Scopes::SC_SCOPE, 2.0f );
+	plugin.SetFloatParameter( Scopes::SC_HISTOGRAM, 2.0f );//RGB + luma: all four channels
+	const Matrix matrix      = optionFrom< Matrix >( plugin.GetFloatParameter( Scopes::SC_MATRIX ), 3 );
+	const LumaCoefficients k = coefficients( matrix );
+	const float kr = static_cast< float >( k.kr ), kg = static_cast< float >( k.kg ), kb = static_cast< float >( k.kb );
+
+	int failures = 0;
+	for( const Case& c : cases )
+	{
+		plugin.SetFloatParameter( Scopes::SC_QUALITY, static_cast< float >( c.quality ) );
+		const std::vector< unsigned char > picture = c.bars ? barsPicture( c.width, c.height, 0.75 )
+		                                                    : gradientPicture( c.width, c.height );
+		const GLuint source = makeTexture( c.width, c.height, picture.data() );
+		const GLuint target = makeTexture( c.width, c.height, nullptr );
+		const GLuint fbo    = makeFramebuffer( target );
+		if( !runPass( plugin, source, c.width, c.height, fbo, c.width, c.height ) )
+		{
+			std::printf( "  FAIL  %-26s the plugin refused the frame\n", c.name );
+			return 1;
+		}
+
+		std::vector< float > gpu( kHistogramBins * 4, 0.0f );
+		glBindTexture( GL_TEXTURE_2D, plugin.HistogramBinsForTest() );
+		glGetTexImage( GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, gpu.data() );
+		glBindTexture( GL_TEXTURE_2D, 0 );
+
+		// The CPU count, the way fetchCell() and the accumulate pass do it.
+		const SampleGrid grid = sampleGridFor( c.width, c.height, static_cast< Quality >( c.quality ) );
+		std::vector< double > cpu( kHistogramBins * 4, 0.0 );
+		std::vector< double > ambiguous( kHistogramBins, 0.0 );
+		auto binOf = []( float v ) {
+			const float b = std::min( std::max( v, 0.0f ), 1.0f ) * static_cast< float >( kHistogramBins - 1 );
+			return static_cast< int >( std::floor( b + 0.5f ) );
+		};
+		for( int row = 0; row < grid.rows; ++row )
+		{
+			for( int column = 0; column < grid.columns; ++column )
+			{
+				const int tx = ( ( 2 * column + 1 ) * c.width ) / ( 2 * grid.columns );
+				const int ty = ( ( 2 * row + 1 ) * c.height ) / ( 2 * grid.rows );
+				const unsigned char* px = &picture[ ( static_cast< size_t >( ty ) * c.width + tx ) * 4 ];
+				const float r = px[ 0 ] / 255.0f, g = px[ 1 ] / 255.0f, b = px[ 2 ] / 255.0f;
+				cpu[ binOf( r ) * 4 + 0 ] += 1.0;
+				cpu[ binOf( g ) * 4 + 1 ] += 1.0;
+				cpu[ binOf( b ) * 4 + 2 ] += 1.0;
+				const float y = kr * r + kg * g + kb * b;
+				cpu[ binOf( y ) * 4 + 3 ] += 1.0;
+				const float scaled = std::min( std::max( y, 0.0f ), 1.0f ) * static_cast< float >( kHistogramBins - 1 );
+				if( std::fabs( scaled - std::floor( scaled ) - 0.5f ) < 1e-3f )
+					ambiguous[ binOf( y ) ] += 1.0;
+			}
+		}
+
+		const double samples = static_cast< double >( grid.count() );
+		int rgbWrong         = 0;
+		double lumaOff       = 0.0;
+		double allowed       = 0.0;
+		double totals[ 4 ]   = { 0.0, 0.0, 0.0, 0.0 };
+		for( int bin = 0; bin < kHistogramBins; ++bin )
+		{
+			for( int channel = 0; channel < 4; ++channel )
+				totals[ channel ] += gpu[ bin * 4 + channel ];
+			for( int channel = 0; channel < 3; ++channel )
+				if( gpu[ bin * 4 + channel ] != static_cast< float >( cpu[ bin * 4 + channel ] ) )
+					++rgbWrong;
+			lumaOff += std::fabs( gpu[ bin * 4 + 3 ] - cpu[ bin * 4 + 3 ] );
+			allowed += 2.0 * ambiguous[ bin ];
+		}
+		const bool totalsRight = totals[ 0 ] == samples && totals[ 1 ] == samples
+		                         && totals[ 2 ] == samples && totals[ 3 ] == samples;
+		const bool ok = rgbWrong == 0 && totalsRight && lumaOff <= allowed;
+		std::printf( "  %s  %-26s %d x %d samples; R G B bins wrong: %d; luma off by %.0f (allowed %.0f); "
+		             "totals %.0f %.0f %.0f %.0f\n",
+		             ok ? "ok  " : "FAIL", c.name, grid.columns, grid.rows, rgbWrong, lumaOff, allowed,
+		             totals[ 0 ], totals[ 1 ], totals[ 2 ], totals[ 3 ] );
+		if( !ok )
+			++failures;
+
+		glDeleteFramebuffers( 1, &fbo );
+		GLuint textures[] = { source, target };
+		glDeleteTextures( 2, textures );
+	}
+
+	if( negative )
+	{
+		if( failures > 0 )
+		{
+			std::printf( "\nbins: summing half the rows fails, as it must (%d case(s))\n", failures );
+			return 0;
+		}
+		std::printf( "\nbins: FAILED -- summing half the rows passed, so this check cannot see lost counts\n" );
+		return 1;
+	}
+	std::printf( "\nbins: %s\n", failures == 0 ? "all ok" : "FAILURES" );
+	return failures == 0 ? 0 : 1;
+}
+
 void usage()
 {
 	std::printf(
@@ -847,6 +1124,9 @@ void usage()
 		"  --verify          check every scope against 75%% bars, then exit\n"
 		"  --probe           check the GPU's false colour against the C++\n"
 		"  --list            print every parameter and its default, then exit\n"
+		"  --bench           time every scope at each Quality, 720p to 4K, then exit\n"
+		"  --bins            check every histogram bin against a CPU count, then exit\n"
+		"  --bins-negative   the same with half the rows summed: must fail\n"
 		"  --out PATH        where to write (default /tmp/scopes.png)\n"
 		"  --width N         output width (default 1280)\n"
 		"  --height N        output height (default 720)\n"
@@ -879,6 +1159,8 @@ int main( int argc, char** argv )
 	bool doVerify          = false;
 	bool doProbe           = false;
 	bool listOnly          = false;
+	bool doBench           = false;
+	int doBins             = 0;//1 the check, 2 its negative
 	std::vector< std::pair< std::string, float > > overrides;
 
 	for( int i = 1; i < argc; ++i )
@@ -908,6 +1190,12 @@ int main( int argc, char** argv )
 			doProbe = true;
 		else if( arg == "--list" )
 			listOnly = true;
+		else if( arg == "--bench" )
+			doBench = true;
+		else if( arg == "--bins" )
+			doBins = 1;
+		else if( arg == "--bins-negative" )
+			doBins = 2;
 		else if( arg == "--set" && i + 1 < argc )
 		{
 			const std::string assignment = argv[ ++i ];
@@ -1022,6 +1310,21 @@ int main( int argc, char** argv )
 		plugin.SetFloatParameter( static_cast< unsigned int >( index ), override.second );
 	}
 
+	if( doBins != 0 )
+	{
+		std::printf( "bins: every histogram bin against a CPU count of the same samples\n" );
+		const int result = checkBins( plugin, doBins == 2 );
+		plugin.DeInitGL();
+		return result;
+	}
+
+	if( doBench )
+	{
+		const int result = bench( plugin, amplitude );
+		plugin.DeInitGL();
+		return result;
+	}
+
 	const Matrix matrix = optionFrom< Matrix >( plugin.GetFloatParameter( Scopes::SC_MATRIX ), 3 );
 
 	if( doProbe )
@@ -1056,6 +1359,10 @@ int main( int argc, char** argv )
 		std::printf( "\nhistogram (luma) -- does it spike at each bar's level?\n" );
 		verifyHistogram( report, plugin, sourceTexture, sourceWidth, sourceHeight,
 		                 targetFBO, width, height, matrix, amplitude );
+
+		std::printf( "\nzebra -- are the brightest bars striped, visibly, and only them?\n" );
+		verifyZebra( report, plugin, sourceTexture, sourceWidth, sourceHeight,
+		             targetFBO, width, height, matrix, amplitude );
 
 		std::printf( "\n%d checks, %d failed\n", report.checks, report.failures );
 		plugin.DeInitGL();

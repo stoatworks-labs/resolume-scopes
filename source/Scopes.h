@@ -116,7 +116,23 @@ public:
 		SC_COUNT = SC_ABOUT_FIRST + stoatworks::about::kParamCount
 	};
 
+	/// For sctest --bins: the 256 x 1 RGBA32F texture the last histogram frame
+	/// counted into, R, G, B and luma in its four components.
+	GLuint HistogramBinsForTest() const
+	{
+		return binBuffer.TextureID();
+	}
+
+	/// For sctest --bins-negative: sum fewer of the spread rows than were
+	/// counted into, so the check has a build that loses samples to catch.
+	void SetHistogramReduceRowsForTest( int rows )
+	{
+		histogramReduceRows = rows;
+	}
+
 private:
+	int histogramReduceRows = scopes::kHistogramSpreadRows;
+
 	/// Sets LumaCoeff, RangeMap and Unpremultiply on whichever program is bound.
 	/// Every measuring shader takes them and none of them has its own copy.
 	void SetSignalUniforms( ffglex::FFGLShader& shader );
@@ -136,6 +152,7 @@ private:
 	ffglex::FFGLShader waveformShader;
 	ffglex::FFGLShader vectorscopeShader;
 	ffglex::FFGLShader histogramAccumShader;
+	ffglex::FFGLShader histogramReduceShader;
 	ffglex::FFGLShader histogramDrawShader;
 	ffglex::FFGLShader pictureShader;
 	ffglex::FFGLShader lineShader;
@@ -144,6 +161,7 @@ private:
 	ffglex::FFGLScreenQuad quad;
 
 	scopes::ScopeBuffer scopeBuffer;
+	scopes::ScopeBuffer binSpreadBuffer;
 	scopes::ScopeBuffer binBuffer;
 
 	/// A core profile refuses to draw with no vertex array bound, even when the

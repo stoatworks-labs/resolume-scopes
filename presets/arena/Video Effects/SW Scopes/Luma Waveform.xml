@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Luma Waveform" uniqueId="SC01" className="SW Scopes">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <RenderPass name="SW Scopes" type="DryWetEffect" uniqueTypeId="SC01" uniqueId="4048611550200" baseType="DryWetEffect">
+    <Params name="Params">
+    </Params>
+    <RenderPass name="SW Scopes" type="FFGLEffect" uniqueTypeId="SC01" uniqueId="2017660432141" baseType="Effect" dwType="Effect">
+      <Params name="Params">
+        <ParamChoice name="Scope" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamChoice name="Waveform" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamChoice name="Histogram" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamChoice name="Assist" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamRange name="Intensity" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Zoom" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Assist Level" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="SC01"/>
+    </RenderPass>
+  </RenderPass>
+</Preset>

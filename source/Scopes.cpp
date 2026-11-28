@@ -1,5 +1,6 @@
 #include "Scopes.h"
 
+#include "ArenaPresets.h"
 #include "Diag.h"
 #include "Shaders.h"
 
@@ -246,6 +247,11 @@ Scopes::Scopes()
 	FFGLLog::LogToHost( "Created Scopes effect" );
 
 	scopes::diag::init();
+
+	// Here and not in InitGL: the SDK builds a prototype instance when the
+	// plugin loads, before Arena lists its presets, so they are there on the
+	// first launch. Once per process, and only inside Arena or Avenue.
+	stoatworks::arena_presets::installBundled( &scopes::diag::info );
 }
 
 // ---------------------------------------------------------------------------
@@ -271,6 +277,7 @@ FFResult Scopes::InitGL( const FFGLViewportStruct* vp )
 		{ waveformShader, scopes::waveformVertex(), scopes::traceFragment(), "waveform" },
 		{ vectorscopeShader, scopes::vectorscopeVertex(), scopes::traceFragment(), "vectorscope" },
 		{ histogramAccumShader, scopes::histogramAccumVertex(), scopes::histogramAccumFragment(), "histogram accumulate" },
+		{ histogramReduceShader, scopes::histogramDrawVertex(), scopes::histogramReduceFragment(), "histogram reduce" },
 		{ histogramDrawShader, scopes::histogramDrawVertex(), scopes::histogramDrawFragment(), "histogram draw" },
 		{ pictureShader, scopes::pictureVertex(), scopes::pictureFragment(), "picture" },
 		{ lineShader, scopes::lineVertex(), scopes::lineFragment(), "graticule" },
@@ -587,23 +594,45 @@ FFResult Scopes::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			//
 			// Exact filtering too: a linear tap across the bin texture averages
 			// neighbouring bins and reports counts that were never measured.
-			if( binBuffer.Ensure( kHistogramBins, 1, GL_RGBA32F, ScopeBuffer::Exact ) )
+			//
+			// Counted across kHistogramSpreadRows rows and then summed, so a
+			// flat colour does not queue its whole frame on one pixel; see
+			// Layout.h for what that cost.
+			if( binSpreadBuffer.Ensure( kHistogramBins, kHistogramSpreadRows, GL_RGBA32F, ScopeBuffer::Exact )
+			    && binBuffer.Ensure( kHistogramBins, 1, GL_RGBA32F, ScopeBuffer::Exact ) )
 			{
-				binBuffer.ClearTo( 0.0f, 0.0f, 0.0f, 0.0f );
+				binSpreadBuffer.ClearTo( 0.0f, 0.0f, 0.0f, 0.0f );
 
 				{
-					ScopedFBOBinding binFbo( binBuffer.GetGLID(), ScopedFBOBinding::RB_REVERT );
-					glViewport( 0, 0, kHistogramBins, 1 );
+					ScopedFBOBinding spreadFbo( binSpreadBuffer.GetGLID(), ScopedFBOBinding::RB_REVERT );
+					glViewport( 0, 0, kHistogramBins, kHistogramSpreadRows );
 
 					ScopedShaderBinding shaderBinding( histogramAccumShader.GetGLID() );
 					SetSignalUniforms( histogramAccumShader );
 					SetSamplingUniforms( histogramAccumShader, picture, grid, 1.0f );
 					histogramAccumShader.Set( "Bins", static_cast< float >( kHistogramBins ) );
 					histogramAccumShader.Set( "ChannelBase", static_cast< float >( channels.base ) );
+					histogramAccumShader.Set( "SpreadRows", static_cast< float >( kHistogramSpreadRows ) );
 
 					glBindVertexArray( scatterVAO );
 					glDrawArrays( GL_POINTS, 0, static_cast< GLsizei >( grid.count() * channels.count ) );
 					glBindVertexArray( 0 );
+				}
+
+				{
+					ScopedFBOBinding binFbo( binBuffer.GetGLID(), ScopedFBOBinding::RB_REVERT );
+					glViewport( 0, 0, kHistogramBins, 1 );
+					glDisable( GL_BLEND );
+
+					ScopedShaderBinding shaderBinding( histogramReduceShader.GetGLID() );
+					ScopedSamplerActivation activateSpread( 1 );
+					Scoped2DTextureBinding spreadTexture( binSpreadBuffer.TextureID() );
+					histogramReduceShader.Set( "SpreadTexture", 1 );
+					histogramReduceShader.Set( "SpreadRows", histogramReduceRows );
+
+					quad.Draw();
+
+					setAdditiveBlend();
 				}
 
 				glViewport( 0, 0, scopeWidth, scopeHeight );
@@ -691,6 +720,7 @@ FFResult Scopes::DeInitGL()
 	waveformShader.FreeGLResources();
 	vectorscopeShader.FreeGLResources();
 	histogramAccumShader.FreeGLResources();
+	histogramReduceShader.FreeGLResources();
 	histogramDrawShader.FreeGLResources();
 	pictureShader.FreeGLResources();
 	lineShader.FreeGLResources();
@@ -699,6 +729,7 @@ FFResult Scopes::DeInitGL()
 	quad.Release();
 
 	scopeBuffer.Destroy();
+	binSpreadBuffer.Destroy();
 	binBuffer.Destroy();
 
 	if( lineVBO != 0 )

@@ -65,10 +65,19 @@ uniform vec2 SampleGrid;    //columns, rows
 uniform float PointSize;
 
 //texelFetch and not texture, deliberately -- see Shaders.h.
+//
+//The texel under the cell's centre, floor( ( cell + 0.5 ) * size / grid ), in
+//integers. In float, an even stride puts that centre exactly on the boundary
+//between two texels -- (c + 0.5) * 2 is 2c + 1 -- and which side it lands on
+//came down to how this GPU rounds a division. At 4K, Full, 191 of the bins
+//were off by a sample from a count made on the CPU. In integers there is no
+//rounding to differ: the largest product is under 2^25.
 vec3 fetchCell( vec2 cell )
 {
-	vec2 f      = ( cell + 0.5 ) / SampleGrid;
-	ivec2 texel = ivec2( f * PictureSize );
+	ivec2 c     = ivec2( cell );
+	ivec2 grid  = ivec2( SampleGrid );
+	ivec2 size  = ivec2( PictureSize );
+	ivec2 texel = ( ( 2 * c + 1 ) * size ) / ( 2 * grid );
 	return toSignal( straighten( texelFetch( InputTexture, texel, 0 ) ).rgb );
 }
 )";
@@ -201,6 +210,8 @@ uniform float Bins;
 //accumulated, so luma-only costs a quarter of what all four would -- hence a
 //base rather than a straight division.
 uniform float ChannelBase;
+//Rows the counts are spread over; see kHistogramSpreadRows in Layout.h.
+uniform float SpreadRows;
 
 flat out int binChannel;
 
@@ -223,9 +234,13 @@ void main()
 	//histogram that hides clipping is worse than no histogram at all.
 	float bin = clamp( value, 0.0, 1.0 ) * ( Bins - 1.0 );
 	float x   = ( bin + 0.5 ) / Bins;
+	//Neighbouring samples go to different rows, so they are not queued on one
+	//pixel; the reduce pass adds the rows back together.
+	float row = float( index % int( SpreadRows ) );
+	float y   = ( row + 0.5 ) / SpreadRows;
 
-	gl_Position = vec4( x * 2.0 - 1.0, 0.0, 0.0, 1.0 );
-	//Deliberately 1.0 and not PointSize: this pass writes into a Bins x 1
+	gl_Position = vec4( x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0 );
+	//Deliberately 1.0 and not PointSize: this pass writes into a Bins-wide
 	//target, where a fatter point would smear one sample across its neighbours.
 	gl_PointSize = 1.0;
 	binChannel   = channel;
@@ -247,6 +262,25 @@ void main()
 		binChannel == 2 ? 1.0 : 0.0,
 		binChannel == 3 ? 1.0 : 0.0
 	);
+}
+)";
+
+const char* const kHistogramReduceFragmentSource = R"(#version 410 core
+
+uniform sampler2D SpreadTexture;
+uniform int SpreadRows;
+
+out vec4 fragColour;
+
+void main()
+{
+	//One fragment per bin: add up the bin's column of the spread buffer.
+	//Whole-number counts below 2^24, so the float sum is exact.
+	int bin    = int( gl_FragCoord.x );
+	vec4 total = vec4( 0.0 );
+	for( int row = 0; row < SpreadRows; ++row )
+		total += texelFetch( SpreadTexture, ivec2( bin, row ), 0 );
+	fragColour = total;
 }
 )";
 
@@ -381,9 +415,12 @@ void main()
 		//45-degree stripes in output pixels, so they keep their width however
 		//the composition is scaled and never alias into a flat wash.
 		float stripe = step( 0.5, fract( ( gl_FragCoord.x + gl_FragCoord.y ) / 12.0 ) );
+		//Black. They were white, and white stripes on a clipped white are
+		//invisible, which is the one place a 95 or 100 IRE zebra is there to
+		//mark. Everything striped is at 50 IRE or more, so black always shows.
 		if( ire >= ZebraLevel && stripe > 0.5 )
 		{
-			fragColour = vec4( vec3( 1.0 ) * texel.a, texel.a );
+			fragColour = vec4( vec3( 0.0 ), texel.a );
 			return;
 		}
 		fragColour = vec4( rgb * texel.a, texel.a );
@@ -538,6 +575,12 @@ const std::string& histogramAccumVertex()
 const std::string& histogramAccumFragment()
 {
 	static const std::string source = kHistogramAccumFragmentSource;
+	return source;
+}
+
+const std::string& histogramReduceFragment()
+{
+	static const std::string source = kHistogramReduceFragmentSource;
 	return source;
 }
 

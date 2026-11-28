@@ -1,0 +1,32 @@
+{
+  "SW Scopes": {
+    "kind": "effect",
+    "uid": "SC01",
+    "keep": ["Quality", "Layout", "Size", "X", "Y", "Opacity", "Graticule", "Bars", "Background",
+             "Matrix", "Range", "Unpremultiply"],
+    "presets": [
+      { "name": "Luma Waveform",
+        "params": { "Scope": "Waveform", "Waveform": "Luma" } },
+      { "name": "RGB Parade",
+        "params": { "Scope": "Waveform", "Waveform": "RGB Parade" } },
+      { "name": "Y Cb Cr Parade",
+        "params": { "Scope": "Waveform", "Waveform": "Y Cb Cr Parade" } },
+      { "name": "Vectorscope",
+        "params": { "Scope": "Vectorscope" } },
+      { "name": "Vectorscope 2x",
+        "params": { "Scope": "Vectorscope", "Zoom": 0.3333 } },
+      { "name": "RGB Histogram",
+        "params": { "Scope": "Histogram", "Histogram": "RGB" } },
+      { "name": "Luma Histogram",
+        "params": { "Scope": "Histogram", "Histogram": "Luma" } },
+      { "name": "False Colour",
+        "params": { "Scope": "Picture Assist", "Assist": "False Colour" } },
+      { "name": "Zebra 95 IRE",
+        "params": { "Scope": "Picture Assist", "Assist": "Zebra", "Assist Level": 0.75 } },
+      { "name": "Zebra 70 IRE",
+        "params": { "Scope": "Picture Assist", "Assist": "Zebra", "Assist Level": 0.3333 } },
+      { "name": "Focus Peaking",
+        "params": { "Scope": "Picture Assist", "Assist": "Focus Peaking" } }
+    ]
+  }
+}

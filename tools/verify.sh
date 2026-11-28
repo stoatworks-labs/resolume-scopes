@@ -178,6 +178,34 @@ else
 	failures+=("sweep")
 fi
 
+echo "== bins: every histogram bin against a CPU count, and a build that loses counts"
+if ./build/sctest --bins > /tmp/resolume-scopes-bins.txt 2>&1; then
+	tail -1 /tmp/resolume-scopes-bins.txt | sed 's/^/   /'
+else
+	echo "   *** histogram bins wrong, see /tmp/resolume-scopes-bins.txt"
+	failures+=("bins")
+fi
+# The negative sums half the spread rows. If that passes too, the check above
+# cannot see a histogram that drops samples, and its pass means nothing.
+if ./build/sctest --bins-negative >/dev/null 2>&1; then
+	echo "   negative: half the rows summed fails, as it must"
+else
+	echo "   *** the bins check passed a histogram that loses half its counts"
+	failures+=("bins negative")
+fi
+
+echo "== Arena presets: the committed XML matches presets/arena.json"
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ -f "$KIT" ]]; then
+	if python3 "$KIT" build . --check | tail -1 | sed 's/^/   /'; then
+		:
+	else
+		failures+=("arena presets XML")
+	fi
+else
+	echo "   skipped: no preset kit at $KIT (set ARENA_PRESETS_KIT)"
+fi
+
 echo
 if (( ${#failures[@]} == 0 )); then
 	echo "all checks passed"
